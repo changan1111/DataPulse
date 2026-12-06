@@ -5,10 +5,30 @@ Server (FastAPI) + agent (Python) + one dashboard. All addresses live in `.env`.
 Install only the server. With `PULSECHECK_LOCAL_PROBE=true` (default) it tests NAS, Blaze, gateway, internet and its own resources itself, learns its own baselines, and gives the diagnosis and one-click report. The NAS share must be mounted on this machine with the paths in `.env`; Blaze credentials, if needed, go in `.env`. Results describe what this machine sees; adding agents later gives wider proof.
 
 ## Server
-1. Run `scripts/start_server.sh` (macOS) or `scripts\start_server.bat` (Windows). First run creates `.env` from `.env.example` and stops.
-2. Edit `.env`: PUBLIC_URL, enroll key, admin password, NAS / Blaze / app addresses. Run the script again. It creates the HTTPS certificate itself if openssl is installed.
-3. Open the PUBLIC_URL in a browser and sign in.
-4. `python scripts/make_agent_package.py` builds `dist/pulsecheck-agent.zip` with the server address, key and certificate already filled in.
+### First-time setup (macOS and Windows)
+
+1. Install Python 3.10 or newer, then unzip the project folder. On Windows, make sure the Python installer adds Python to PATH.
+2. Open Terminal (macOS) or PowerShell (Windows) and change directory to the project folder.
+3. Run the start script once:
+   - macOS: `bash scripts/start_server.sh`
+   - Windows PowerShell: `.\scripts\start_server.bat`
+
+   The first run copies `.env.example` to `.env` and exits. This is expected. It does **not** create random credentials: the copied file contains placeholders, including the default username `admin`.
+4. Open `.env` in a text editor. Set `PULSECHECK_PUBLIC_URL` to an address this computer can use (and other workstations can reach if they need the dashboard). Replace these settings:
+   ```env
+   PULSECHECK_ADMIN_USER=admin
+   PULSECHECK_ENROLL_KEY=<unique random value, at least 16 characters>
+   PULSECHECK_ADMIN_PASSWORD=<unique password, at least 10 characters>
+   ```
+   The password must use at least two of these: letters, digits, or symbols. To generate a random value, run the matching command twice and use a different result for each secret:
+   - macOS: `python3 -c 'import secrets; print(secrets.token_urlsafe(24))'`
+   - Windows PowerShell: `py -3 -c "import secrets; print(secrets.token_urlsafe(24))"`
+
+   Also set the NAS, Blaze, and application addresses you want to monitor. Keep `.env` private; do not commit it. The admin account is created on the first successful start, so save its password.
+5. Run the start script again. It creates the Python environment, installs dependencies, and starts the server. Keep the terminal window open. If startup fails, read the error in that window; the server refuses default or weak secrets.
+6. Open the URL you set for `PULSECHECK_PUBLIC_URL` in a browser and sign in as `PULSECHECK_ADMIN_USER` with the password from `.env`. The browser may warn about the self-signed HTTPS certificate.
+
+To build an agent package after the server is configured, run `python scripts/make_agent_package.py`. It creates `dist/pulsecheck-agent.zip` with the server address, enrollment key, and certificate configured.
 
 ## Agent (each workstation, no admin rights needed)
 Unzip `pulsecheck-agent.zip`, install Python 3.10+, run `start_agent.bat` / `./start_agent.sh`. (Autostart arrives in Stage 5.)
