@@ -1,0 +1,150 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Newsroom PulseCheck</title>
+<style>
+:root{--bg:#0b1426;--panel:#111d36;--line:#1e2e50;--tx:#e6ecf8;--mu:#8fa0c2;--ok:#2ecc8f;--warn:#f5b942;--bad:#ef5b5b;--acc:#4f8cff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;display:flex;min-height:100vh}
+nav{width:210px;background:#0a1122;border-right:1px solid var(--line);padding:16px 0;flex:none}
+nav h1{font-size:15px;margin:0 16px 14px}nav a{display:block;padding:9px 16px;color:var(--mu);cursor:pointer}
+nav a.on,nav a:hover{color:var(--tx);background:var(--panel);border-left:3px solid var(--acc);padding-left:13px}
+main{flex:1;padding:22px;min-width:0}h2{margin:0 0 14px;font-size:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
+.card .l{color:var(--mu);font-size:12px}.card .v{font-size:24px;font-weight:600;margin-top:4px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--mu);font-weight:500;font-size:12px}
+.wrap{overflow-x:auto}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--mu)}
+.online,.ok{background:var(--ok)}.offline,.failed{background:var(--bad)}.degraded,.suspect,.watch{background:var(--warn)}canvas{width:100%;height:120px;display:block;margin-top:8px}.sm{font-size:12px;color:var(--mu)}.err{color:var(--bad)}.nm{color:var(--mu)}
+input,select,button{background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:inherit}
+button{background:var(--acc);border:0;cursor:pointer}.bar{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.note{background:#1a2744;border:1px dashed var(--line);border-radius:8px;padding:14px;color:var(--mu)}
+#login{margin:12vh auto;width:300px}#login input{width:100%;margin-bottom:8px}
+@media(max-width:700px){body{flex-direction:column}nav{width:100%;display:flex;overflow-x:auto;padding:0}nav h1{display:none}nav a{white-space:nowrap}}
+</style></head><body>
+<div id="login" class="card" style="display:none"><h2>PulseCheck sign in</h2>
+<input id="u" placeholder="Username"><input id="p" type="password" placeholder="Password"><button onclick="login()" style="width:100%">Sign in</button><div id="err" style="color:var(--bad);margin-top:8px"></div></div>
+<nav id="nav" style="display:none"><h1>📡 Newsroom PulseCheck</h1></nav><main id="main" style="display:none"></main>
+<script>
+const SECTIONS=["Overview","Workstations","Infrastructure","NAS Performance","Network Diagnostics","Application Health","Incidents","Diagnostic Reports","Settings"];
+const STAGE={};
+let tok=sessionStorage.getItem("t"),cur="Overview",timer,runTimer=null,preselect=[];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function api(p,o={}){const r=await fetch("/api"+p,{...o,headers:{"Content-Type":"application/json",Authorization:"Bearer "+tok,...(o.headers||{})}});
+ if(r.status==401){sessionStorage.removeItem("t");location.reload();throw 0}if(!r.ok)throw new Error((await r.json()).detail);return r.json()}
+async function login(){try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:$("#u").value,password:$("#p").value})});
+ const j=await r.json();if(!r.ok)throw new Error(j.detail);tok=j.token;sessionStorage.setItem("t",tok);init()}catch(e){$("#err").textContent=e.message}}
+function init(){if(!tok){$("#login").style.display="block";return}$("#login").style.display="none";$("#nav").style.display="block";$("#main").style.display="block";
+ $("#nav").innerHTML='<h1>📡 Newsroom PulseCheck</h1>'+SECTIONS.map(s=>`<a data-s="${s}" onclick="go('${s}')">${s}</a>`).join("");go(cur)}
+function go(s){cur=s;document.querySelectorAll("nav a").forEach(a=>a.classList.toggle("on",a.dataset.s==s));clearInterval(timer);clearInterval(runTimer);render();if(!["Run Diagnostic","Diagnostic Reports","Incidents","Settings"].includes(s))timer=setInterval(render,10000)}
+const num=(v,u="")=>v==null?'<span class="nm">not measured</span>':(+v).toFixed(1)+u;
+const LBL={not_measured:"not measured yet",unverified:"unverified",skipped:"skipped",watch:"watch (transient)"};
+const state=s=>`<span class="dot ${s||""}"></span>${esc(LBL[s]||s||"not measured")}`;
+const comp=c=>c?state(c.state)+(c.reporting?` <span class="sm">${c.affected}/${c.reporting} affected</span>`:""):state("not_measured");
+const cell=c=>c?`<span class="dot ${c.state}"></span>${c.value==null?esc(c.state):(+c.value).toFixed(1)+" "+c.unit}`:'<span class="nm">not measured</span>';
+function chart(id,pts,unit){const c=document.getElementById(id);if(!c)return;const dpr=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;const g=c.getContext("2d");g.scale(dpr,dpr);g.clearRect(0,0,w,h);
+ if(!pts.length){g.fillStyle="#8fa0c2";g.fillText("No measurements in this window",8,20);return}
+ const v=pts.map(p=>p.value),mx=Math.max(...v),mn=Math.min(...v,0),sp=(mx-mn)||1,X=i=>pts.length<2?w/2:30+i*(w-38)/(pts.length-1),Y=x=>h-14-(x-mn)/sp*(h-26);
+ g.strokeStyle="#1e2e50";g.fillStyle="#8fa0c2";g.font="10px sans-serif";[mn,mn+sp/2,mx].forEach(t=>{g.beginPath();g.moveTo(30,Y(t));g.lineTo(w,Y(t));g.stroke();g.fillText(t.toFixed(0),0,Y(t)+3)});
+ g.strokeStyle="#4f8cff";g.lineWidth=2;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(X(i),Y(p.value)):g.moveTo(X(i),Y(p.value)));g.stroke();g.fillText(unit+" (last "+pts.length+" min buckets)",34,10)}
+async function plot(id,mod,target,key,unit){try{chart(id,await api(`/series?module=${mod}&target=${encodeURIComponent(target)}&key=${key}&minutes=60`),unit)}catch(e){}}
+const metr=m=>Object.entries(m).filter(([k,v])=>v!=null&&!["host","address","os"].includes(k)).map(([k,v])=>`${k}: <b>${typeof v=="number"?v:esc(v)}</b>`).join(" · ");
+const SERIES={nas:[["read_mbps","MB/s"],["list_ms","ms"],["tcp_connect_ms","ms"]],lan:[["latency_ms","ms"]],internet:[["https_total_ms","ms"]],blaze:[["total_ms","ms"]],app:[["total_ms","ms"]]};
+function compCard(c,keys,i){const lab=c.module=="internet"&&c.target=="internet"?"Internet (overall)":c.target;
+ return `<div class="card" style="margin-bottom:12px"><b>${esc(lab)}</b> <span class="sm">${esc(c.module)}</span> &nbsp; ${comp(c)}<div class="sm" style="margin-top:6px">${metr(c.metrics)||"no numeric metrics"}</div>`+
+ keys.map((k,j)=>`<canvas id="ch${i}_${j}"></canvas>`).join("")+`</div>`}
+async function compPage(title,filter,note){const all=(await api("/infrastructure")).filter(filter);
+ $("#main").innerHTML=`<h2>${title}</h2>${note?`<div class="note" style="margin-bottom:12px">${note}</div>`:""}`+(all.map((c,i)=>compCard(c,SERIES[c.module]||[],i)).join("")||'<div class="note">No measurements yet. Enrolled agents report here after their first test cycle.</div>');
+ all.forEach((c,i)=>(SERIES[c.module]||[]).forEach(([k,u],j)=>plot(`ch${i}_${j}`,c.module,c.target,k,k+" "+u)))}
+async function render(){const m=$("#main");
+ try{
+ if(cur=="Overview"){const o=await api("/overview"),cr=await api("/correlation"),rs=await api("/responsibility"),w=o.workstations,c=o.components;
+  m.innerHTML=`${o.simulation_allowed?'<div class="note" style="border-color:var(--warn);margin-bottom:10px">⚠ SIMULATION MODE: this instance accepts simulated SIM-* devices. Do not use it for real monitoring.</div>':""}<h2>Overview</h2><p><button style="font-size:16px;padding:12px 22px" onclick="go('Run Diagnostic')">▶ RUN FULL DIAGNOSTIC</button></p><div class="grid">
+  <div class="card"><div class="l">Registered workstations</div><div class="v">${w.total}</div></div>
+  <div class="card"><div class="l">Online</div><div class="v" style="color:var(--ok)">${w.online}</div></div>
+  <div class="card"><div class="l">Offline</div><div class="v" style="color:var(--bad)">${w.offline}</div></div>
+  <div class="card"><div class="l">NAS (median read MB/s / list ms)</div><div class="v" style="font-size:15px">${comp(c.nas)}</div><div class="sm">${c.nas.metrics.read_mbps??"–"} MB/s · ${c.nas.metrics.list_ms??"–"} ms</div></div>
+  <div class="card"><div class="l">Network (gateway)</div><div class="v" style="font-size:15px">${comp(c.network)}</div><div class="sm">${c.network.metrics.latency_ms??"–"} ms</div></div>
+  <div class="card"><div class="l">Internet</div><div class="v" style="font-size:15px">${comp(c.internet)}</div><div class="sm">${c.internet.metrics.https_total_ms??"–"} ms HTTPS</div></div>
+  <div class="card"><div class="l">Blaze</div><div class="v" style="font-size:15px">${comp(c.blaze)}</div><div class="sm">${c.blaze.metrics.total_ms??"–"} ms</div></div>
+  <div class="card"><div class="l">Active incidents</div><div class="v" style="color:${rs.areas.reduce((n,a)=>n+a.open_incidents,0)?"var(--bad)":"var(--ok)"}">${rs.areas.reduce((n,a)=>n+a.open_incidents,0)}</div></div></div>
+  <div class="note">Live measurements from enrolled agents. A component is only marked failed after consecutive failures; single bad results show as “watch”. Nothing here is simulated. </div>
+  <h2 style="margin-top:18px">Responsibility</h2><div class="grid">${rs.areas.map(a=>`<div class="card"><b>${esc(a.label)}</b><div style="margin:4px 0">${comp(a)}</div><div class="sm">Team: <b>${esc(a.team)}</b>${a.contact?" · "+esc(a.contact):""}</div><div class="sm">${a.open_incidents} open · ${a.incidents_30d} in 30 days</div>${a.culprit?`<div class="sm" style="margin-top:4px"><b>${esc(a.culprit.label)}:</b> ${esc(a.culprit.component)} (${esc(a.culprit.confidence)})</div>`:""}</div>`).join("")}</div>
+  <h2 style="margin-top:18px">Current diagnosis</h2><div class="card" style="margin-bottom:10px"><b>${esc(cr.headline)}</b><div class="sm">Baselines learned for ${cr.baseline_series} series. Labels: Confirmed measurement · Likely cause · Possible cause · Insufficient evidence.</div></div>${cr.findings.map(findingCard).join("")}`}
+ else if(cur=="Workstations"){const q=$("#q")?.value||"",st=$("#st")?.value||"";const rows=await api(`/workstations?q=${encodeURIComponent(q)}&status=${st}`);
+  m.innerHTML=`<h2>Workstations</h2><div class="bar"><input id="q" placeholder="Search name / IP / OS" value="${esc(q)}" oninput="render()">
+  <select id="st" onchange="render()"><option value="">All</option><option ${st=="online"?"selected":""}>online</option><option ${st=="offline"?"selected":""}>offline</option></select></div>
+  <div id="det"></div><div class="wrap"><table><tr><th>Device</th><th>OS</th><th>IP</th><th>Agent</th><th>Last heartbeat</th><th>CPU %</th><th>Mem %</th><th>Disk free GB</th><th>NAS</th><th>Internet</th><th>Blaze</th><th>Status</th></tr>
+  ${rows.map(r=>`<tr onclick="detail('${r.id}')" style="cursor:pointer"><td>${esc(r.name)}${r.name.startsWith("SIM-")?' <span class="err sm">SIMULATED</span>':""}${r.role&&r.role!="workstation"?` <span class="sm">(${esc(r.role)})</span>`:""}</td><td>${esc(r.os)}</td><td>${esc(r.ip)}</td><td>${esc(r.agent_version)}</td><td>${r.last_seen?new Date(r.last_seen).toLocaleTimeString():"never"}</td>
+  <td>${num(r.cpu)}</td><td>${num(r.mem)}</td><td>${num(r.disk_free_gb)}</td><td>${cell(r.nas)}</td><td>${cell(r.internet)}</td><td>${cell(r.blaze)}</td>
+  <td><span class="dot ${r.status}"></span>${esc(r.status)}</td></tr>`).join("")||'<tr><td colspan="12" class="nm">No workstations enrolled yet.</td></tr>'}</table></div>`;
+  if(q)$("#q").focus()}
+ else if(cur=="Settings"){const t=await api("/settings/targets");
+  const me=await api("/auth/me"),adm=me.role=="admin",us=adm?await api("/users"):[],au=adm?await api("/audit"):[];
+  m.innerHTML=`<h2>Settings</h2><div class="card" style="margin-bottom:12px"><b>Signed in as ${esc(me.username)} (${esc(me.role)})</b> <button onclick="logout()">Sign out</button>
+  <div class="bar" style="margin-top:8px"><input id="pw0" type="password" placeholder="Current password"><input id="pw1" type="password" placeholder="New password (10+ chars)"><button onclick="chPw()">Change password</button></div><div id="pwmsg" class="sm"></div></div>
+  ${adm?`<div class="card" style="margin-bottom:12px"><b>Users</b><div class="wrap"><table><tr><th>User</th><th>Role</th><th></th></tr>${us.map(u=>`<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td><button onclick="delUser(${u.id})">Delete</button></td></tr>`).join("")}</table></div>
+  <div class="bar" style="margin-top:8px"><input id="nu" placeholder="Username"><input id="np" type="password" placeholder="Password (10+ chars)"><select id="nr"><option>viewer</option><option>admin</option></select><button onclick="addUser()">Add user</button></div><div id="umsg" class="sm"></div></div>
+  <div class="card" style="margin-bottom:12px"><b>Audit log (latest 200)</b><div class="wrap" style="max-height:260px;overflow:auto"><table>${au.map(a=>`<tr><td class="sm">${new Date(a.ts).toLocaleString()}</td><td>${esc(a.actor)}</td><td>${esc(a.action)}</td><td class="sm">${esc(a.detail)}</td></tr>`).join("")}</table></div></div>`:""}
+  <div class="note" style="margin-bottom:12px">${esc(t.note)}</div>
+  <div class="card"><pre style="margin:0;white-space:pre-wrap">${esc(JSON.stringify({intervals:t.intervals,failures_before_alert:t.failures_before_alert,targets:t.targets},null,2))}</pre></div>`}
+ else if(cur=="Infrastructure")await compPage("Infrastructure",c=>c.module!="app"||true,"All configured targets, aggregated across workstations (median of each workstation’s latest result).")
+ else if(cur=="NAS Performance")await compPage("NAS Performance",c=>c.module=="nas","TCP connect time reflects the network path; listing/metadata/read/write reflect the NAS itself. Read-only mode only reads a pre-placed test file.")
+ else if(cur=="Network Diagnostics")await compPage("Network Diagnostics",c=>c.module=="lan"||c.module=="internet","A failed ping alone is shown as “unverified”, not as down, because ICMP is often blocked.")
+ else if(cur=="Application Health")await compPage("Application Health",c=>c.module=="blaze"||c.module=="app","Uses only the endpoints configured in .env.")
+ else if(cur=="Run Diagnostic")await pageRun()
+ else if(cur=="Diagnostic Reports")await pageReports()
+ else if(cur=="Incidents")await pageIncidents()
+ else m.innerHTML=`<h2>${cur}</h2><div class="note">Planned for Stage ${STAGE[cur]}. No data is shown until real measurements exist.</div>`
+ }catch(e){if(e)m.innerHTML='<div class="note">Error: '+esc(e.message)+'</div>'}}
+async function detail(id){const r=await api(`/workstations/${id}/latest`);$("#det").innerHTML=`<div class="card" style="margin-bottom:12px"><b>Latest results for this workstation</b> <button onclick="preselect=['${id}'];go('Run Diagnostic')">Run full diagnostic</button><div class="wrap"><table>`+
+ (r.map(x=>`<tr><td>${esc(x.module)}</td><td>${esc(x.target)}</td><td>${state(x.status)}</td><td class="sm">${metr(x.metrics)}</td><td class="${x.error?"err":"sm"}">${esc(x.error||x.notes.join("; "))}</td></tr>`).join("")||'<tr><td class="nm">No diagnostic results yet.</td></tr>')+"</table></div></div>"}
+function findingCard(f){return `<div class="card" style="margin-bottom:10px"><b>${esc(f.label)}</b> — ${esc(f.component)} <span class="sm">· confidence ${esc(f.confidence)} · ${esc(f.severity)}</span>
+ <div class="sm">${f.affected_count} of ${f.total_reporting} workstations${f.first_detected?" · first detected "+new Date(f.first_detected).toLocaleString():""} · ${esc(f.status)}</div>
+ <ul style="margin:8px 0;padding-left:18px">${f.evidence.map(e=>`<li><span class="sm">[${esc(e.label)}]</span> ${esc(e.text)}</li>`).join("")}</ul><div class="sm">Responsible team: <b>${esc(f.team||"IT operations")}</b></div><div><b>Next action:</b> ${esc(f.recommended_action)}</div></div>`}
+function renderRun(j){const s=j.summary;let h=`<div class="card" style="margin:12px 0"><b>Run #${j.id}</b> · ${esc(j.status)} <span class="sm">${new Date(j.created_at).toLocaleString()} by ${esc(j.created_by)}</span></div>`;
+ h+=j.jobs.map(x=>`<div class="card" style="margin-bottom:8px"><b>${esc(x.device)}</b> ${state(x.state=="done"?"ok":(x.state=="running"||x.state=="queued")?"watch":"failed")} ${esc(x.state)} ${x.error?`<span class="err">${esc(x.error)}</span>`:""}
+ <div class="sm">${x.steps.map(t=>`${esc(t.step)}: ${t.state=="done"?esc(t.worst||"no results")+" ("+t.count+")":"running…"}`).join(" · ")}</div></div>`).join("");
+ if(s){h+=`<h2 style="margin-top:16px">Diagnosis</h2><div class="card" style="margin-bottom:10px"><b>${esc(s.headline)}</b></div>`+s.findings.map(findingCard).join("");
+  h+=s.devices.map(d=>`<h3>${esc(d.name)} ${d.error?`<span class="err sm">${esc(d.error)}</span>`:""}</h3><div class="wrap"><table><tr><th>Module</th><th>Target</th><th>Status</th><th>Measurements</th><th>Vs baseline / notes</th></tr>`+
+   d.results.map(r=>`<tr><td>${esc(r.module)}</td><td>${esc(r.target)}</td><td>${state(r.status)}</td><td class="sm">${metr(r.metrics)}</td><td class="${r.error?"err":"sm"}">${esc([...r.deviations.map(x=>`${x.key} ${x.current} vs baseline ${x.baseline}`),...r.notes,r.error||""].filter(Boolean).join("; "))}</td></tr>`).join("")+"</table></div>").join("");
+  h+=`<p><button onclick="dlPdf(${j.id})">Download PDF report</button></p>`}return h}
+async function dlPdf(id){const r=await fetch(`/api/diagnostics/${id}/report.pdf`,{headers:{Authorization:"Bearer "+tok}});if(!r.ok){alert("PDF failed");return}
+ const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download=`pulsecheck-diagnostic-${id}.pdf`;a.click()}
+async function pageRun(){const rows=await api("/workstations"),pre=preselect;preselect=[];
+ $("#main").innerHTML=`<h2>Run full diagnostic</h2><div class="note" style="margin-bottom:12px">Runs LAN, internet, NAS, Blaze/app and workstation tests on each selected workstation, compares them with learned baselines and with other workstations, then gives a diagnosis and a PDF report.</div>
+ <button style="font-size:16px;padding:12px 22px" onclick="startRun()">▶ RUN FULL DIAGNOSTIC</button> <label class="sm"><input type="checkbox" onclick="document.querySelectorAll('.pick:not(:disabled)').forEach(c=>c.checked=this.checked)"> select all online</label>
+ <div class="wrap" style="margin:12px 0"><table><tr><th></th><th>Device</th><th>IP</th><th>Status</th></tr>${rows.map(r=>`<tr><td><input type="checkbox" class="pick" value="${r.id}" ${r.status!="online"?"disabled":""} ${pre.includes(r.id)?"checked":""}></td><td>${esc(r.name)}</td><td>${esc(r.ip)}</td><td><span class="dot ${r.status}"></span>${esc(r.status)}</td></tr>`).join("")||'<tr><td colspan="4" class="nm">No workstations enrolled.</td></tr>'}</table></div><div id="prog"></div>`}
+async function startRun(){const ids=[...document.querySelectorAll(".pick:checked")].map(c=>c.value);if(!ids.length){$("#prog").innerHTML='<div class="note">Select at least one online workstation.</div>';return}
+ try{const r=await api("/diagnostics",{method:"POST",body:JSON.stringify({device_ids:ids})});pollRun(r.run_id)}catch(e){$("#prog").innerHTML='<div class="note err">'+esc(e.message)+" (admin role required)</div>"}}
+function pollRun(id){clearInterval(runTimer);const tick=async()=>{try{const j=await api("/diagnostics/"+id);$("#prog").innerHTML=renderRun(j);if(j.status!="running")clearInterval(runTimer)}catch(e){}};runTimer=setInterval(tick,2000);tick()}
+async function pageReports(){const r=await api("/diagnostics");$("#main").innerHTML=`<h2>Diagnostic Reports</h2><div class="wrap"><table><tr><th>Run</th><th>Time</th><th>By</th><th>Workstations</th><th>Status</th><th>Diagnosis</th></tr>${r.map(x=>`<tr style="cursor:pointer" onclick="showRun(${x.id})"><td>#${x.id}</td><td>${new Date(x.created_at).toLocaleString()}</td><td>${esc(x.created_by)}</td><td>${x.devices}</td><td>${esc(x.status)}</td><td>${esc(x.headline||"")}</td></tr>`).join("")||'<tr><td colspan="6" class="nm">No diagnostics run yet.</td></tr>'}</table></div><div id="rep"></div>`}
+async function showRun(id){$("#rep").innerHTML=renderRun(await api("/diagnostics/"+id))}
+let incFilter="";
+async function pageIncidents(){const r=await api("/incidents"+(incFilter?"?status="+incFilter:""));
+ $("#main").innerHTML=`<h2>Incidents</h2><div class="bar"><select onchange="incFilter=this.value;pageIncidents()"><option value="">All</option><option value="open" ${incFilter=="open"?"selected":""}>open</option><option value="recovered" ${incFilter=="recovered"?"selected":""}>recovered</option></select>
+ <button onclick="testAlert()">Send test alert</button></div><div id="atest" class="sm"></div>
+ <div class="card" style="margin-bottom:12px"><b>What was happening at a given time?</b> <span class="sm">(for “it was slow at 3:15 pm”)</span><div class="bar" style="margin-top:8px"><input type="datetime-local" id="at"><button onclick="lookup()">Look up</button><button onclick="dlMoment()">PDF</button></div><div id="moment"></div></div>
+ <div class="wrap"><table><tr><th>ID</th><th>Component</th><th>Team</th><th>Severity</th><th>Status</th><th>Started</th><th>Recovered</th><th>Detection</th><th>Affected</th></tr>${r.map(i=>`<tr style="cursor:pointer" onclick="showInc(${i.id})"><td>#${i.id}</td><td>${esc(i.component)}</td><td>${esc(i.team)}</td><td>${state(i.severity=="critical"?"failed":"degraded")}${esc(i.severity)}</td><td>${state(i.status=="open"?"degraded":"ok")}${esc(i.status)}${i.acknowledged_by?" · ack "+esc(i.acknowledged_by):""}</td><td>${new Date(i.started_at).toLocaleString()}</td><td>${i.recovered_at?new Date(i.recovered_at).toLocaleString():"–"}</td><td class="sm">${esc(i.detection_method)}</td><td>${i.affected_count}/${i.total_reporting}</td></tr>`).join("")||'<tr><td colspan="9" class="nm">No incidents recorded.</td></tr>'}</table></div><div id="inc"></div>`}
+async function showInc(id){const i=await api("/incidents/"+id);
+ $("#inc").innerHTML=`<div class="card" style="margin-top:12px"><b>Incident #${i.id}</b> — ${esc(i.label)}: ${esc(i.component)} <span class="sm">· confidence ${esc(i.confidence)} · peak ${esc(i.peak_severity)}</span>
+ <div class="sm">Responsible team: <b>${esc(i.team)}</b> · started ${new Date(i.started_at).toLocaleString()} · opened by PulseCheck ${new Date(i.detected_at).toLocaleString()} · last seen ${new Date(i.last_seen).toLocaleString()}</div>
+ <div class="sm">Affected: ${esc(i.affected_devices.join(", "))||"–"}</div><ul style="margin:8px 0;padding-left:18px">${i.evidence.map(e=>`<li><span class="sm">[${esc(e.label)}]</span> ${esc(e.text)}</li>`).join("")}</ul>
+ <div><b>Next action:</b> ${esc(i.recommended_action)}</div><div class="sm" style="margin-top:8px">Alerts: ${i.alerts.map(a=>`${esc(a.kind)} → ${esc(a.channel)} ${a.ok?"✓":'<span class="err">failed: '+esc(a.error)+"</span>"}`).join(" · ")||"none sent"}</div>
+ <textarea id="notes" rows="3" style="width:100%;margin-top:8px;background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:8px" placeholder="Resolution notes">${esc(i.resolution_notes)}</textarea>
+ <div class="bar" style="margin-top:6px"><button onclick="saveInc(${i.id},false)">Save notes</button><button onclick="saveInc(${i.id},true)">Acknowledge</button><button onclick="dlFile('/incidents/${i.id}/report.pdf','pulsecheck-incident-${i.id}.pdf')">Evidence report (PDF) for the team</button><button onclick="showMsg(${i.id})">Message to send</button></div><div id="msg"></div></div>`}
+async function saveInc(id,ack){try{await api("/incidents/"+id,{method:"PATCH",body:JSON.stringify({resolution_notes:$("#notes").value,acknowledge:ack})});showInc(id)}catch(e){alert(e.message+" (admin role required)")}}
+async function testAlert(){const r=await api("/alerts/test",{method:"POST"});$("#atest").innerHTML=r.results.map(x=>`${esc(x.channel)}: ${x.ok?"delivered":'<span class="err">'+esc(x.error)+"</span>"}`).join("<br>")}
+async function logout(){try{await api("/auth/logout",{method:"POST"})}catch(e){}sessionStorage.removeItem("t");location.reload()}
+async function chPw(){try{await api("/auth/password",{method:"POST",body:JSON.stringify({current:$("#pw0").value,new:$("#pw1").value})});$("#pwmsg").textContent="Password changed. Other sessions were signed out."}catch(e){$("#pwmsg").innerHTML='<span class="err">'+esc(e.message)+"</span>"}}
+async function addUser(){try{await api("/users",{method:"POST",body:JSON.stringify({username:$("#nu").value,password:$("#np").value,role:$("#nr").value})});render()}catch(e){$("#umsg").innerHTML='<span class="err">'+esc(e.message)+"</span>"}}
+async function delUser(id){if(!confirm("Delete this user?"))return;try{await api("/users/"+id,{method:"DELETE"});render()}catch(e){$("#umsg").innerHTML='<span class="err">'+esc(e.message)+"</span>"}}
+async function dlFile(path,name){const r=await fetch("/api"+path,{headers:{Authorization:"Bearer "+tok}});if(!r.ok){alert("Download failed");return}const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download=name;a.click()}
+async function showMsg(id){const e=await api(`/incidents/${id}/evidence`);$("#msg").innerHTML=`<div class="sm" style="margin-top:8px">Copy this into an e-mail and attach the PDF:</div><textarea rows="12" style="width:100%;background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:8px" onclick="this.select()">${esc(e.message)}</textarea>`}
+const atIso=()=>{const v=$("#at").value;return v?new Date(v).toISOString():null};
+async function lookup(){const at=atIso();if(!at){$("#moment").innerHTML='<div class="note">Pick a date and time first.</div>';return}
+ try{const v=await api("/timeline?at="+encodeURIComponent(at));$("#moment").innerHTML=`<div class="card" style="margin:8px 0"><b>${esc(v.headline)}</b><div class="sm">${esc(v.note||"")}</div></div>`+v.findings.map(findingCard).join("")+
+  (v.components.length?`<div class="wrap"><table><tr><th>Component</th><th>Worst status</th><th>Checks ok / degraded / failed</th><th>Typical values</th></tr>${v.components.map(c=>`<tr><td>${esc(c.label)}</td><td>${state(c.worst)}${esc(c.worst)}</td><td>${c.ok} / ${c.degraded} / ${c.failed}</td><td class="sm">${esc(Object.entries(c.medians).map(([k,x])=>k+"="+x).join(", "))}</td></tr>`).join("")}</table></div>`:"")+
+  (v.incidents.length?`<div class="sm" style="margin-top:6px">Incidents open at that time: ${v.incidents.map(i=>"#"+i.id+" "+esc(i.component)).join(", ")}</div>`:"")}catch(e){$("#moment").innerHTML='<div class="note err">'+esc(e.message)+"</div>"}}
+function dlMoment(){const at=atIso();if(at)dlFile("/timeline/report.pdf?at="+encodeURIComponent(at),"pulsecheck-moment.pdf")}
+init();
+</script></body></html>
