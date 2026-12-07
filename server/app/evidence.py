@@ -5,7 +5,7 @@ from statistics import median
 from .baseline import LOWER, deviations
 
 KEYS = {"nas": ["tcp_connect_ms", "list_ms", "stat_ms", "open_ms", "read_mbps", "write_mbps"],
-        "blaze": ["dns_ms", "connect_ms", "tls_ms", "ttfb_ms", "total_ms"], "app": ["dns_ms", "connect_ms", "tls_ms", "ttfb_ms", "total_ms"],
+        "blaze": ["dns_ms", "connect_ms", "tls_ms", "ttfb_ms", "total_ms"], "blazeapi": ["connect_ms", "ttfb_ms", "total_ms"], "app": ["dns_ms", "connect_ms", "tls_ms", "ttfb_ms", "total_ms"],
         "internet": ["dns_ms", "https_total_ms", "loss_pct"], "lan": ["latency_ms", "loss_pct"], "workstation": ["cpu", "mem"]}
 LABEL = {"tcp_connect_ms": "Connection to the NAS opens (ms)", "list_ms": "Folder listing (ms)", "stat_ms": "File lookup (ms)", "open_ms": "File open (ms)",
          "read_mbps": "Read speed (MB/s)", "write_mbps": "Write speed (MB/s)", "dns_ms": "Name lookup (ms)", "connect_ms": "Connection opens (ms)",
@@ -25,7 +25,7 @@ def _dt(s): d = datetime.fromisoformat(str(s).replace("Z", "+00:00")); return d 
 
 def comp_label(module, target):
     return {"lan": "Local network gateway" if target == "gateway" else f"LAN server {target}", "internet": "Internet", "nas": f"NAS '{target}'",
-            "blaze": "Blaze", "app": target, "workstation": "The measuring machine's own load"}.get(module, target)
+            "blaze": "Blaze", "blazeapi": f"Blaze API ({target})", "app": target, "workstation": "The measuring machine's own load"}.get(module, target)
 
 def table(module, target, during, before):
     rows = []

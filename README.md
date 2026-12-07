@@ -5,30 +5,10 @@ Server (FastAPI) + agent (Python) + one dashboard. All addresses live in `.env`.
 Install only the server. With `PULSECHECK_LOCAL_PROBE=true` (default) it tests NAS, Blaze, gateway, internet and its own resources itself, learns its own baselines, and gives the diagnosis and one-click report. The NAS share must be mounted on this machine with the paths in `.env`; Blaze credentials, if needed, go in `.env`. Results describe what this machine sees; adding agents later gives wider proof.
 
 ## Server
-### First-time setup (macOS and Windows)
-
-1. Install Python 3.10 or newer, then unzip the project folder. On Windows, make sure the Python installer adds Python to PATH.
-2. Open Terminal (macOS) or PowerShell (Windows) and change directory to the project folder.
-3. Run the start script once:
-   - macOS: `bash scripts/start_server.sh`
-   - Windows PowerShell: `.\scripts\start_server.bat`
-
-   The first run copies `.env.example` to `.env` and exits. This is expected. It does **not** create random credentials: the copied file contains placeholders, including the default username `admin`.
-4. Open `.env` in a text editor. Set `PULSECHECK_PUBLIC_URL` to an address this computer can use (and other workstations can reach if they need the dashboard). Replace these settings:
-   ```env
-   PULSECHECK_ADMIN_USER=admin
-   PULSECHECK_ENROLL_KEY=<unique random value, at least 16 characters>
-   PULSECHECK_ADMIN_PASSWORD=<unique password, at least 10 characters>
-   ```
-   The password must use at least two of these: letters, digits, or symbols. To generate a random value, run the matching command twice and use a different result for each secret:
-   - macOS: `python3 -c 'import secrets; print(secrets.token_urlsafe(24))'`
-   - Windows PowerShell: `py -3 -c "import secrets; print(secrets.token_urlsafe(24))"`
-
-   Also set the NAS, Blaze, and application addresses you want to monitor. Keep `.env` private; do not commit it. The admin account is created on the first successful start, so save its password.
-5. Run the start script again. It creates the Python environment, installs dependencies, and starts the server. Keep the terminal window open. If startup fails, read the error in that window; the server refuses default or weak secrets.
-6. Open the URL you set for `PULSECHECK_PUBLIC_URL` in a browser and sign in as `PULSECHECK_ADMIN_USER` with the password from `.env`. The browser may warn about the self-signed HTTPS certificate.
-
-To build an agent package after the server is configured, run `python scripts/make_agent_package.py`. It creates `dist/pulsecheck-agent.zip` with the server address, enrollment key, and certificate configured.
+1. Run `scripts/start_server.sh` (macOS) or `scripts\start_server.bat` (Windows). First run creates `.env` from `.env.example` and stops.
+2. Edit `.env`: PUBLIC_URL, enroll key, admin password, NAS / Blaze / app addresses. Run the script again. It creates the HTTPS certificate itself if openssl is installed.
+3. Open the PUBLIC_URL in a browser and sign in.
+4. `python scripts/make_agent_package.py` builds `dist/pulsecheck-agent.zip` with the server address, key and certificate already filled in.
 
 ## Agent (each workstation, no admin rights needed)
 Unzip `pulsecheck-agent.zip`, install Python 3.10+, run `start_agent.bat` / `./start_agent.sh`. (Autostart arrives in Stage 5.)
@@ -67,3 +47,9 @@ Docs: `docs/ADMIN_GUIDE.md`, `NETWORK_GUIDE.md`, `SECURITY.md`, `DEPLOYMENT.md`,
 - Incidents > **What was happening at a given time?** answers "it was slow at 3:15 pm".
 - `sample/PulseCheck_Sample.html` (open by double-click) and `sample/PulseCheck_Sample_Incident_Evidence.pdf` show the output using SIMULATED data. Regenerate with `python tools/make_sample.py`.
 - Guides: `docs/INSTALLATION_GUIDE.md`, `docs/USER_GUIDE_LAYMAN.md`, plus the admin, network, security and deployment guides.
+
+## Stage 6: Storigen ON/OFF test
+- **Blaze API probe** (`agent/diagnostics/blazeapi.py`, module `blazeapi`): every 10 s (min 5) times real read-only Blaze API calls with its own dedicated login. Off by default: `BLAZE_API_ENABLED=true`. It never creates incidents; it feeds the test report and the Application Health page.
+- **Storigen Test page**: the operator switches Storigen on/off by hand and presses the toggle to record it (back-dating allowed). The page and a downloadable HTML report compare ON vs OFF: samples, median, 95th percentile, slowest, failures, network vs Blaze time, each period separately, and the first 10 minutes after each switch.
+- Incidents > "What was happening at a given time?" now also says whether Storigen was ON or OFF.
+- Procedure: `docs/STORIGEN_TEST.md`.

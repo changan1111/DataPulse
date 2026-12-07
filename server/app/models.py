@@ -137,3 +137,13 @@ class AlertLog(Base):
     channel: Mapped[str] = mapped_column(String(200))
     ok: Mapped[bool] = mapped_column(Boolean)
     error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+class StorigenMark(Base):
+    """The operator's record of Storigen being switched ON or OFF (by hand, from the dashboard toggle)."""
+    __tablename__ = "storigen_marks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)   # when the switch really happened (may be back-dated)
+    state: Mapped[str] = mapped_column(String(3))            # on | off
+    note: Mapped[str] = mapped_column(String(300), default="")
+    actor: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

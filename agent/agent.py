@@ -6,12 +6,12 @@ from pathlib import Path
 import psutil, requests
 from dotenv import load_dotenv
 sys.path.insert(0, str(Path(__file__).parent))
-from diagnostics import lan, internet, nas, apps, workstation, full
+from diagnostics import lan, internet, nas, apps, workstation, full, blazeapi
 from diagnostics.common import result
 
-MODULES = {"lan": lan.run, "internet": internet.run, "nas": nas.run, "apps": apps.run, "resources": workstation.run}
+MODULES = {"lan": lan.run, "internet": internet.run, "nas": nas.run, "apps": apps.run, "resources": workstation.run, "blazeapi": blazeapi.run}
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 log = logging.getLogger("pulsecheck-agent")
 
 def state_dir() -> Path:
@@ -64,7 +64,7 @@ class Agent:
         while not self.stop.is_set():
             cfg = self.config.get("targets")
             if cfg:
-                ctx = dict(device_id=self.ident["device_id"], os_name=self.os)
+                ctx = dict(device_id=self.ident["device_id"], os_name=self.os, role=self.role)
                 try: res = fn(cfg, ctx)
                 except Exception as e:  # never silent: a crashed module is reported as a failed result
                     log.exception("module %s crashed", key)

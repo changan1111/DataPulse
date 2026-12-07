@@ -24,7 +24,7 @@ button{background:var(--acc);border:0;cursor:pointer}.bar{display:flex;gap:8px;m
 <input id="u" placeholder="Username"><input id="p" type="password" placeholder="Password"><button onclick="login()" style="width:100%">Sign in</button><div id="err" style="color:var(--bad);margin-top:8px"></div></div>
 <nav id="nav" style="display:none"><h1>📡 Newsroom PulseCheck</h1></nav><main id="main" style="display:none"></main>
 <script>
-const SECTIONS=["Overview","Workstations","Infrastructure","NAS Performance","Network Diagnostics","Application Health","Incidents","Diagnostic Reports","Settings"];
+const SECTIONS=["Overview","Workstations","Infrastructure","NAS Performance","Network Diagnostics","Application Health","Storigen Test","Incidents","Diagnostic Reports","Settings"];
 const STAGE={};
 let tok=sessionStorage.getItem("t"),cur="Overview",timer,runTimer=null,preselect=[];
 const $=s=>document.querySelector(s);
@@ -35,7 +35,7 @@ async function login(){try{const r=await fetch("/api/auth/login",{method:"POST",
  const j=await r.json();if(!r.ok)throw new Error(j.detail);tok=j.token;sessionStorage.setItem("t",tok);init()}catch(e){$("#err").textContent=e.message}}
 function init(){if(!tok){$("#login").style.display="block";return}$("#login").style.display="none";$("#nav").style.display="block";$("#main").style.display="block";
  $("#nav").innerHTML='<h1>📡 Newsroom PulseCheck</h1>'+SECTIONS.map(s=>`<a data-s="${s}" onclick="go('${s}')">${s}</a>`).join("");go(cur)}
-function go(s){cur=s;document.querySelectorAll("nav a").forEach(a=>a.classList.toggle("on",a.dataset.s==s));clearInterval(timer);clearInterval(runTimer);render();if(!["Run Diagnostic","Diagnostic Reports","Incidents","Settings"].includes(s))timer=setInterval(render,10000)}
+function go(s){cur=s;document.querySelectorAll("nav a").forEach(a=>a.classList.toggle("on",a.dataset.s==s));clearInterval(timer);clearInterval(runTimer);render();if(!["Run Diagnostic","Diagnostic Reports","Incidents","Settings","Storigen Test"].includes(s))timer=setInterval(render,10000)}
 const num=(v,u="")=>v==null?'<span class="nm">not measured</span>':(+v).toFixed(1)+u;
 const LBL={not_measured:"not measured yet",unverified:"unverified",skipped:"skipped",watch:"watch (transient)"};
 const state=s=>`<span class="dot ${s||""}"></span>${esc(LBL[s]||s||"not measured")}`;
@@ -48,7 +48,7 @@ function chart(id,pts,unit){const c=document.getElementById(id);if(!c)return;con
  g.strokeStyle="#4f8cff";g.lineWidth=2;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(X(i),Y(p.value)):g.moveTo(X(i),Y(p.value)));g.stroke();g.fillText(unit+" (last "+pts.length+" min buckets)",34,10)}
 async function plot(id,mod,target,key,unit){try{chart(id,await api(`/series?module=${mod}&target=${encodeURIComponent(target)}&key=${key}&minutes=60`),unit)}catch(e){}}
 const metr=m=>Object.entries(m).filter(([k,v])=>v!=null&&!["host","address","os"].includes(k)).map(([k,v])=>`${k}: <b>${typeof v=="number"?v:esc(v)}</b>`).join(" · ");
-const SERIES={nas:[["read_mbps","MB/s"],["list_ms","ms"],["tcp_connect_ms","ms"]],lan:[["latency_ms","ms"]],internet:[["https_total_ms","ms"]],blaze:[["total_ms","ms"]],app:[["total_ms","ms"]]};
+const SERIES={nas:[["read_mbps","MB/s"],["list_ms","ms"],["tcp_connect_ms","ms"]],lan:[["latency_ms","ms"]],internet:[["https_total_ms","ms"]],blaze:[["total_ms","ms"]],blazeapi:[["total_ms","ms"]],app:[["total_ms","ms"]]};
 function compCard(c,keys,i){const lab=c.module=="internet"&&c.target=="internet"?"Internet (overall)":c.target;
  return `<div class="card" style="margin-bottom:12px"><b>${esc(lab)}</b> <span class="sm">${esc(c.module)}</span> &nbsp; ${comp(c)}<div class="sm" style="margin-top:6px">${metr(c.metrics)||"no numeric metrics"}</div>`+
  keys.map((k,j)=>`<canvas id="ch${i}_${j}"></canvas>`).join("")+`</div>`}
@@ -90,7 +90,8 @@ async function render(){const m=$("#main");
  else if(cur=="Infrastructure")await compPage("Infrastructure",c=>c.module!="app"||true,"All configured targets, aggregated across workstations (median of each workstation’s latest result).")
  else if(cur=="NAS Performance")await compPage("NAS Performance",c=>c.module=="nas","TCP connect time reflects the network path; listing/metadata/read/write reflect the NAS itself. Read-only mode only reads a pre-placed test file.")
  else if(cur=="Network Diagnostics")await compPage("Network Diagnostics",c=>c.module=="lan"||c.module=="internet","A failed ping alone is shown as “unverified”, not as down, because ICMP is often blocked.")
- else if(cur=="Application Health")await compPage("Application Health",c=>c.module=="blaze"||c.module=="app","Uses only the endpoints configured in .env.")
+ else if(cur=="Application Health")await compPage("Application Health",c=>c.module=="blaze"||c.module=="blazeapi"||c.module=="app","Uses only the endpoints configured in .env.")
+ else if(cur=="Storigen Test")await pageStorigen()
  else if(cur=="Run Diagnostic")await pageRun()
  else if(cur=="Diagnostic Reports")await pageReports()
  else if(cur=="Incidents")await pageIncidents()
@@ -142,9 +143,30 @@ async function dlFile(path,name){const r=await fetch("/api"+path,{headers:{Autho
 async function showMsg(id){const e=await api(`/incidents/${id}/evidence`);$("#msg").innerHTML=`<div class="sm" style="margin-top:8px">Copy this into an e-mail and attach the PDF:</div><textarea rows="12" style="width:100%;background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:8px" onclick="this.select()">${esc(e.message)}</textarea>`}
 const atIso=()=>{const v=$("#at").value;return v?new Date(v).toISOString():null};
 async function lookup(){const at=atIso();if(!at){$("#moment").innerHTML='<div class="note">Pick a date and time first.</div>';return}
- try{const v=await api("/timeline?at="+encodeURIComponent(at));$("#moment").innerHTML=`<div class="card" style="margin:8px 0"><b>${esc(v.headline)}</b><div class="sm">${esc(v.note||"")}</div></div>`+v.findings.map(findingCard).join("")+
+ try{const v=await api("/timeline?at="+encodeURIComponent(at));$("#moment").innerHTML=`<div class="card" style="margin:8px 0"><b>${esc(v.headline)}</b><div class="sm">${esc(v.note||"")}</div><div class="sm">Storigen at that time: <b>${v.storigen?esc(v.storigen.toUpperCase()):"not recorded"}</b></div></div>`+v.findings.map(findingCard).join("")+
   (v.components.length?`<div class="wrap"><table><tr><th>Component</th><th>Worst status</th><th>Checks ok / degraded / failed</th><th>Typical values</th></tr>${v.components.map(c=>`<tr><td>${esc(c.label)}</td><td>${state(c.worst)}${esc(c.worst)}</td><td>${c.ok} / ${c.degraded} / ${c.failed}</td><td class="sm">${esc(Object.entries(c.medians).map(([k,x])=>k+"="+x).join(", "))}</td></tr>`).join("")}</table></div>`:"")+
   (v.incidents.length?`<div class="sm" style="margin-top:6px">Incidents open at that time: ${v.incidents.map(i=>"#"+i.id+" "+esc(i.component)).join(", ")}</div>`:"")}catch(e){$("#moment").innerHTML='<div class="note err">'+esc(e.message)+"</div>"}}
 function dlMoment(){const at=atIso();if(at)dlFile("/timeline/report.pdf?at="+encodeURIComponent(at),"pulsecheck-moment.pdf")}
+let stoTimer=null,stoAdmin=false;
+async function apiText(p){const r=await fetch("/api"+p,{headers:{Authorization:"Bearer "+tok}});if(r.status==401){sessionStorage.removeItem("t");location.reload();throw 0}return r.text()}
+async function pageStorigen(){const me=await api("/auth/me");stoAdmin=me.role=="admin";
+ $("#main").innerHTML=`<h2>Storigen ON / OFF test</h2>
+ <div class="note" style="margin-bottom:12px">Switch Storigen on or off yourself, then press the button here so PulseCheck records the time. PulseCheck compares how fast Blaze and the NAS answer while Storigen is ON and OFF, and writes the report below. Keep each period at least 30 minutes, at the same kind of workload, and repeat it.</div>
+ <div id="stoState"></div><div class="card" id="stoCtl" style="margin:12px 0"></div>
+ <div class="card" style="margin:12px 0"><b>Report</b><div class="bar" style="margin-top:8px"><label class="sm">Look back <select id="stoHrs" onchange="stoReport()"><option value="3">3 hours</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24" selected>24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></label>
+ <button onclick="stoReport()">Refresh report</button><button onclick="dlFile('/storigen/report.html?hours='+$('#stoHrs').value,'storigen-on-off-report.html')">Download report (HTML)</button></div></div><div id="stoRep"></div>`;
+ await stoState();await stoReport();clearInterval(stoTimer);stoTimer=setInterval(()=>{if(cur!="Storigen Test"){clearInterval(stoTimer);return}stoState(true);stoReport()},30000)}
+const stoAgo=iso=>{const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000));return m<60?m+" min":Math.floor(m/60)+" h "+(m%60)+" min"};
+async function stoState(keep){const j=await api("/storigen/state"),on=j.state=="on",unk=j.state=="unknown";
+ $("#stoState").innerHTML=`<div class="card" style="border-left:5px solid ${unk?"var(--mu)":on?"var(--ok)":"var(--warn)"}"><div class="l" style="color:var(--mu)">Storigen is recorded as</div><div class="v" style="font-size:30px;font-weight:700">${unk?"not recorded yet":on?"ON":"OFF"}</div>${j.since?`<div class="sm">since ${new Date(j.since).toLocaleString()} (${stoAgo(j.since)} ago)</div>`:""}${j.probes_enabled?"":'<div class="sm err" style="margin-top:6px">The Blaze API probe is not enabled (BLAZE_API_ENABLED=true in .env), so Blaze is compared only by its slower home-page check.</div>'}</div>`;
+ if(keep&&document.activeElement&&["stoAgo","stoNote"].includes(document.activeElement.id))return;
+ const nxt=on?"off":"on";
+ $("#stoCtl").innerHTML=stoAdmin?`<b>I just turned Storigen ${nxt.toUpperCase()}</b><div class="sm">Do it on the Storigen machine first, then press the button.</div><div class="bar" style="margin-top:8px"><label class="sm">Switched <input id="stoAgo" type="number" min="0" max="240" value="0" style="width:70px"> minutes ago</label><input id="stoNote" maxlength="300" placeholder="Note (optional)" style="flex:1;min-width:160px"><button style="font-size:16px;padding:10px 20px" onclick="stoSet('${nxt}')">Storigen is now ${nxt.toUpperCase()}</button></div><div id="stoMsg" class="sm err"></div>`:'<div class="sm">Only an admin can record a switch.</div>';
+ const mk=j.marks.map(m=>`<tr><td>${new Date(m.ts).toLocaleString()}</td><td><b>${esc(m.state.toUpperCase())}</b></td><td>${esc(m.actor)}</td><td class="sm">${esc(m.note)}</td><td>${stoAdmin?`<button onclick="stoDel(${m.id})">Delete</button>`:""}</td></tr>`).join("");
+ if(mk)$("#stoCtl").innerHTML+=`<div class="wrap" style="margin-top:10px"><table><tr><th>When</th><th>State</th><th>By</th><th>Note</th><th></th></tr>${mk}</table></div>`}
+async function stoSet(st){try{await api("/storigen/state",{method:"POST",body:JSON.stringify({state:st,note:$("#stoNote").value,minutes_ago:parseInt($("#stoAgo").value||"0",10)})});await stoState();await stoReport()}catch(e){$("#stoMsg").textContent=e.message}}
+async function stoDel(id){if(!confirm("Delete this record?"))return;try{await api("/storigen/marks/"+id,{method:"DELETE"});await stoState();await stoReport()}catch(e){alert(e.message)}}
+async function stoReport(){try{$("#stoRep").innerHTML=await apiText("/storigen/report.html?fragment=true&hours="+$("#stoHrs").value)}catch(e){if(e)$("#stoRep").innerHTML='<div class="note err">'+esc(e.message)+"</div>"}}
+
 init();
 </script></body></html>

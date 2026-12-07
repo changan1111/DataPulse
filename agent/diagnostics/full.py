@@ -22,7 +22,7 @@ def extras(cfg, ctx):
     return out
 
 STEPS = [("workstation", workstation.run), ("lan", lan.run), ("internet", internet.run), ("nas", nas.run), ("apps", apps.run), ("extras", extras)]
-MODULE_FOR = {"apps": "app", "resources": "workstation"}
+MODULE_FOR = {"apps": "app", "resources": "workstation", "blazeapi": "blazeapi"}
 
 def worst(results):
     sts = [r["status"] for r in results]

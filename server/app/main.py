@@ -13,7 +13,7 @@ from sqlalchemy import select, func, delete
 from sqlalchemy.orm import Session as DB
 from .config import settings
 from .db import Base, engine, get_db, SessionLocal
-from .models import User, Session, Device, Heartbeat, AuditLog, Measurement, Baseline, DiagnosticRun, DiagnosticJob, Incident, AlertLog, now
+from .models import User, Session, Device, Heartbeat, AuditLog, Measurement, Baseline, DiagnosticRun, DiagnosticJob, Incident, AlertLog, StorigenMark, now
 from .states import device_state, aggregate, medians
 from .baseline import TRACKED, make_baseline, deviations
 from .snapshot import Row, build_devices, series_state
@@ -23,6 +23,7 @@ from .incidents import area_of, fingerprint, evaluate, detection_method, RANK as
 from .alerts import dispatch
 from . import evidence as ev_mod
 from .moment import components_at
+from .storigen import build_report, render_fragment, render_html, state_at, PROBE_MODULES
 from .security import hash_password, verify_password, new_token, token_hash, safe_eq, RateLimiter, LoginGuard, check_password
 
 log = logging.getLogger("pulsecheck")
@@ -322,16 +323,23 @@ def latest(device_id: str, _: User = Depends(current_user), db: DB = Depends(get
             for (d, m, t), r in sorted(recent(db).items()) if d == device_id]
 
 class Result(BaseModel):
-    module: Literal["lan", "internet", "nas", "blaze", "app", "workstation"]
+    module: Literal["lan", "internet", "nas", "blaze", "blazeapi", "app", "workstation"]
     target: str = Field(min_length=1, max_length=200)
     status: Literal["ok", "degraded", "failed", "skipped", "unverified"]
     metrics: dict[str, float | int | bool | str | None] = Field(default_factory=dict, max_length=40)
     error: str | None = Field(default=None, max_length=500)
     notes: list[str] = Field(default_factory=list, max_length=10)
+    ts: str | None = Field(default=None, max_length=40)        # when the agent measured it (agents upload in batches, so arrival time is later)
 
 class Results(BaseModel):
     results: list[Result] = Field(max_length=100)
     run_id: int | None = None
+
+def measured_at(v):
+    """The agent's own measurement time, if believable (not future, not older than 15 min: guards against a wrong clock); otherwise arrival time."""
+    try: t = aware(datetime.fromisoformat(str(v).replace("Z", "+00:00")))
+    except (TypeError, ValueError): return now()
+    n = now(); return t if n - timedelta(minutes=15) <= t <= n + timedelta(seconds=30) else n
 
 _ingested = 0
 @app.post("/api/agent/results")
@@ -342,7 +350,7 @@ def ingest(b: Results, d: Device = Depends(current_device), db: DB = Depends(get
         j = db.scalar(select(DiagnosticJob).where(DiagnosticJob.run_id == b.run_id, DiagnosticJob.device_id == d.id, DiagnosticJob.state == "running"))
         run_id = b.run_id if j else None
     for r in b.results:
-        db.add(Measurement(device_id=d.id, module=r.module, target=r.target, status=r.status, error=r.error, run_id=run_id,
+        db.add(Measurement(device_id=d.id, ts=measured_at(r.ts), module=r.module, target=r.target, status=r.status, error=r.error, run_id=run_id,
                            metrics=json.dumps({k: (v[:200] if isinstance(v, str) else v) for k, v in r.metrics.items()}),
                            notes=json.dumps([n[:300] for n in r.notes])))
     d.last_seen = now(); db.commit(); _ingested += 1
@@ -583,13 +591,64 @@ def moment_view(db: DB, t, minutes=10):
 
 @app.get("/api/timeline")
 def timeline(at: str, minutes: int = 10, _: User = Depends(current_user), db: DB = Depends(get_db)):
-    return moment_view(db, _parse_at(at), minutes)
+    t = _parse_at(at); v = moment_view(db, t, minutes)
+    v["storigen"] = state_at([(m.ts, m.state) for m in db.scalars(select(StorigenMark).where(StorigenMark.ts <= t))], t)     # "on" | "off" | None (not recorded)
+    return v
 
 @app.get("/api/timeline/report.pdf")
 def timeline_pdf(at: str, minutes: int = 10, u: User = Depends(current_user), db: DB = Depends(get_db)):
     v = moment_view(db, _parse_at(at), minutes)
     run = dict(id="-", title="Point-in-time diagnosis", status="as of " + v["at"], created_at=now().isoformat(), created_by=u.username, summary=dict(headline=v["headline"], findings=v["findings"], devices=[], components=v["components"]))
     return Response(build_pdf(run), media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=pulsecheck-moment.pdf"})
+
+# ---------- Storigen ON/OFF test: the operator switches Storigen by hand and records it here ----------
+class MarkIn(BaseModel):
+    state: Literal["on", "off"]
+    note: str = Field(default="", max_length=300)
+    minutes_ago: int = Field(default=0, ge=0, le=240)          # "I switched it 3 minutes ago"
+
+def _marks(db: DB, limit=500):
+    return db.scalars(select(StorigenMark).order_by(StorigenMark.ts.desc(), StorigenMark.id.desc()).limit(limit)).all()
+
+def _mark_dict(m): return {"id": m.id, "ts": aware(m.ts).isoformat(), "state": m.state, "note": m.note, "actor": m.actor}
+
+@app.get("/api/storigen/state")
+def storigen_state(_: User = Depends(current_user), db: DB = Depends(get_db)):
+    ms = _marks(db, 20); cur = ms[0] if ms else None
+    return {"state": cur.state if cur else "unknown", "since": aware(cur.ts).isoformat() if cur else None, "marks": [_mark_dict(m) for m in ms],
+            "probes_enabled": bool(settings.targets().get("blazeapi"))}
+
+@app.post("/api/storigen/state")
+def storigen_set(b: MarkIn, u: User = Depends(require_admin), db: DB = Depends(get_db)):
+    t = now() - timedelta(minutes=b.minutes_ago); ms = _marks(db, 1); last = ms[0] if ms else None
+    if last and last.state == b.state: raise HTTPException(409, f"Storigen is already recorded as {b.state.upper()} (since {aware(last.ts).astimezone().strftime('%d %b %H:%M')}).")
+    if last and t <= aware(last.ts): raise HTTPException(400, "That time is not after the previous switch. Use a smaller 'minutes ago'.")
+    m = StorigenMark(ts=t, state=b.state, note=b.note.strip(), actor=u.username); db.add(m); db.commit()
+    audit(db, u.username, "storigen_" + b.state, f"switched {b.minutes_ago} min ago; {m.note}")
+    return _mark_dict(m)
+
+@app.delete("/api/storigen/marks/{mark_id}")
+def storigen_unmark(mark_id: int, u: User = Depends(require_admin), db: DB = Depends(get_db)):
+    m = db.get(StorigenMark, mark_id)
+    if not m: raise HTTPException(404, "Unknown mark")
+    db.delete(m); db.commit(); audit(db, u.username, "storigen_mark_deleted", f"#{mark_id} {m.state}"); return {"ok": True}
+
+def storigen_data(db: DB, hours: int):
+    end = now(); start = end - timedelta(hours=min(max(hours, 1), 720))
+    marks = [(m.ts, m.state) for m in db.scalars(select(StorigenMark).order_by(StorigenMark.ts))]
+    rows = [dict(ts=r.ts, device=r.device_id, module=r.module, target=r.target, status=r.status, metrics=json.loads(r.metrics))
+            for r in db.scalars(select(Measurement).where(Measurement.module.in_(PROBE_MODULES), Measurement.ts >= start).order_by(Measurement.ts).limit(400000))]
+    return build_report(marks, rows, start, end, settings.storigen_settle, settings.storigen_min_samples)
+
+@app.get("/api/storigen/report")
+def storigen_report(hours: int = 24, _: User = Depends(current_user), db: DB = Depends(get_db)):
+    return storigen_data(db, hours)
+
+@app.get("/api/storigen/report.html")
+def storigen_report_html(hours: int = 24, fragment: bool = False, _: User = Depends(current_user), db: DB = Depends(get_db)):
+    rep = storigen_data(db, hours); body = render_fragment(rep) if fragment else render_html(rep)
+    h = {} if fragment else {"Content-Disposition": "attachment; filename=storigen-on-off-report.html"}
+    return Response(body, media_type="text/html; charset=utf-8", headers=h)
 
 @app.get("/api/incidents/{incident_id}")
 def incident(incident_id: int, _: User = Depends(current_user), db: DB = Depends(get_db)):

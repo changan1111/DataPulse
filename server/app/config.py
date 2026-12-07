@@ -27,7 +27,8 @@ class Settings:
         self.retention_days = _i("PULSECHECK_RETENTION_DAYS", 30)
         self.rate_limit = _i("PULSECHECK_RATE_LIMIT_PER_MIN", 120)
         self.intervals = {k: _i("INTERVAL_" + k.upper(), d) for k, d in
-            dict(heartbeat=30, lan=30, internet=60, nas=60, apps=60, resources=30).items()}
+            dict(heartbeat=30, lan=30, internet=60, nas=60, apps=60, resources=30, blazeapi=10).items()}
+        self.storigen_settle = _i("STORIGEN_SETTLE_SECONDS", 120); self.storigen_min_samples = _i("STORIGEN_MIN_SAMPLES", 30)
         self.failures_before_alert = _i("FAILURES_BEFORE_ALERT", 3)
         self.offline_after_missed = _i("OFFLINE_AFTER_MISSED", 3)
         self.allow_insecure = _s("PULSECHECK_ALLOW_INSECURE_DEFAULTS", "false").lower() == "true"
@@ -82,12 +83,20 @@ class Settings:
             blaze = dict(base_url=_s("BLAZE_BASE_URL"), health_path=_s("BLAZE_HEALTH_PATH", "/"),
                 expect_status=_i("BLAZE_EXPECT_STATUS", 200), timeout=_i("BLAZE_TIMEOUT_SECONDS", 10),
                 auth=_s("BLAZE_AUTH", "none"))
+        blazeapi = None
+        if _s("BLAZE_BASE_URL") and _s("BLAZE_API_ENABLED", "false").lower() == "true":
+            paths = []
+            for part in _s("BLAZE_API_PATHS", "session|/DataService/sessions/{sid}").split(";"):
+                label, _, path = part.strip().partition("|")
+                label, path = label.strip()[:40], path.strip()
+                if label and re.fullmatch(r"/DataService/[A-Za-z0-9_\-./{}%?=&,:+~]*", path): paths.append(dict(label=label, path=path))   # no spaces / control characters: it is written into a request line
+            blazeapi = dict(paths=paths[:6], timeout=min(max(_i("BLAZE_API_TIMEOUT_SECONDS", 15), 3), 60))
         thr = dict(dns_ms=_i("THRESH_DNS_MS", 300), http_ms=_i("THRESH_HTTP_MS", 2000), ping_ms=_i("THRESH_PING_MS", 50),
             loss_pct=_i("THRESH_LOSS_PCT", 5), nas_read_mbps=_i("THRESH_NAS_READ_MBPS", 50), nas_write_mbps=_i("THRESH_NAS_WRITE_MBPS", 30),
             nas_list_ms=_i("THRESH_NAS_LIST_MS", 500), nas_stat_ms=_i("THRESH_NAS_STAT_MS", 200), app_ms=_i("THRESH_APP_MS", 3000),
-            nas_connect_ms=_i("THRESH_NAS_CONNECT_MS", 100), cpu_pct=_i("THRESH_CPU_PCT", 90), mem_pct=_i("THRESH_MEM_PCT", 90), disk_free_gb=_i("THRESH_DISK_FREE_GB", 10))
+            nas_connect_ms=_i("THRESH_NAS_CONNECT_MS", 100), blaze_api_ms=_i("THRESH_BLAZE_API_MS", 1500), cpu_pct=_i("THRESH_CPU_PCT", 90), mem_pct=_i("THRESH_MEM_PCT", 90), disk_free_gb=_i("THRESH_DISK_FREE_GB", 10))
         return dict(lan=dict(gateway=_s("LAN_GATEWAY") or None, servers=_list("LAN_SERVERS")),
             internet=dict(dns_hosts=_list("INTERNET_DNS_HOSTS"), https_urls=_list("INTERNET_HTTPS_URLS"), ping_hosts=_list("INTERNET_PING_HOSTS")),
-            nas=nas, blaze=blaze, apps=apps, thresholds=thr)
+            nas=nas, blaze=blaze, blazeapi=blazeapi, apps=apps, thresholds=thr)
 
 settings = Settings().load()
